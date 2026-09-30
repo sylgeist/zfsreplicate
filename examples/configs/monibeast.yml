@@ -84,38 +84,6 @@ replications:
   # enabled: false keeps the jobs defined without cron failures; run one by
   # exact name (zfsreplicate sync mini1-root) to test when a node returns.
   # Existing destination data remains as the final archive meanwhile.
-  - name: mini1-root
-    source:      { host: mini1.risei.net, identity: /root/.ssh/replication, dataset: zroot/ROOT }
-    destination: { dataset: tank/remotebackups/mini1/ROOT }
-    recursive: true
-    keep_snapshots: 30
-    max_retries: 0
-    enabled: false
-
-  - name: mini1-bhyve
-    source:      { host: mini1.risei.net, identity: /root/.ssh/replication, dataset: zroot/bhyve }
-    destination: { dataset: tank/remotebackups/mini1/bhyve }
-    recursive: true
-    keep_snapshots: 30
-    max_retries: 0
-    enabled: false
-
-  - name: mini2-root
-    source:      { host: mini2.risei.net, identity: /root/.ssh/replication, dataset: zroot/ROOT }
-    destination: { dataset: tank/remotebackups/mini2/ROOT }
-    recursive: true
-    keep_snapshots: 30
-    max_retries: 0
-    enabled: false
-
-  - name: mini2-bhyve
-    source:      { host: mini2.risei.net, identity: /root/.ssh/replication, dataset: zroot/bhyve }
-    destination: { dataset: tank/remotebackups/mini2/bhyve }
-    recursive: true
-    keep_snapshots: 30
-    max_retries: 0
-    enabled: false
-
   - name: mini3-root
     source:      { host: mini3.risei.net, identity: /root/.ssh/replication, dataset: zroot/ROOT }
     destination: { dataset: tank/remotebackups/mini3/ROOT }
