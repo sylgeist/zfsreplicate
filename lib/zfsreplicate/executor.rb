@@ -21,6 +21,13 @@ module ZFSReplicate
       new("ssh #{opts} #{user}@#{host}")
     end
 
+    # zfs wraps some diagnostics mid-sentence ("... does not\nmatch
+    # incremental source"); logs and the summary are line-oriented, so fold
+    # stderr onto one line rather than lose the half that explains itself.
+    def self.one_line(text)
+      text.strip.gsub(/\s*\n\s*/, " ")
+    end
+
     def initialize(ssh_prefix)
       @ssh_prefix = ssh_prefix
     end
@@ -36,7 +43,7 @@ module ZFSReplicate
       unless status.success?
         raise ExecutorError,
               "#{full.split.first} exited with status #{status.exitstatus} " \
-              "running [#{cmd}]: #{stderr.strip}"
+              "running [#{cmd}]: #{self.class.one_line(stderr)}"
       end
       stdout
     end
@@ -89,7 +96,7 @@ module ZFSReplicate
 
       failed = statuses.find { |s| !s.success? }
       if failed
-        raise ExecutorError, "pipeline failed (status #{failed.exitstatus}): #{stderr.strip}"
+        raise ExecutorError, "pipeline failed (status #{failed.exitstatus}): #{self.class.one_line(stderr)}"
       end
       stdout
     end

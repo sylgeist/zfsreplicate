@@ -128,3 +128,29 @@ class TestRemoteExecutor < Minitest::Test
     assert_includes exec.ssh_prefix, '-o ServerAliveCountMax=3'
   end
 end
+
+# zfs wraps some diagnostics mid-sentence ("... does not\nmatch incremental
+# source"). Logs and the summary are line-oriented, so an embedded newline
+# cuts the message in half exactly where it explains itself.
+class TestExecutorErrorFlattening < Minitest::Test
+  def setup
+    @exec = ZFSReplicate::Executor.local
+  end
+
+  def test_run_error_is_a_single_line
+    err = assert_raises(ZFSReplicate::ExecutorError) do
+      @exec.run(%q(sh -c 'printf "snapshot of x does not\nmatch incremental source\n" >&2; exit 1'))
+    end
+    refute_includes err.message, "\n"
+    assert_match(/does not match incremental source/, err.message)
+  end
+
+  def test_pipeline_error_is_a_single_line
+    err = assert_raises(ZFSReplicate::ExecutorError) do
+      @exec.run_pipeline('echo data',
+                         %q(sh -c 'cat >/dev/null; printf "snapshot of x does not\nmatch incremental source\n" >&2; exit 1'))
+    end
+    refute_includes err.message, "\n"
+    assert_match(/does not match incremental source/, err.message)
+  end
+end
