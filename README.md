@@ -286,6 +286,11 @@ recv` can continue from where it stopped instead of restarting:
 - If the whole run still fails, the partially received state is left on the
   destination; the next `sync` detects the leftover token and continues it
   before doing anything else.
+- A recursive (`-R`) receive lands member by member, so an interruption
+  usually leaves the token on a child rather than on the top-level dataset.
+  Recursive jobs look for tokens across the whole destination subtree and
+  finish each child's own stream first; a child left holding one would refuse
+  every later stream ("contains partially-complete state").
 
 Set `resume: false` on a job to restore the old behavior (a single attempt with
 `zfs recv -F`, no retries).
@@ -294,7 +299,8 @@ To discard a stuck partial receive and force a fresh send, run
 `zfs recv -A <destination-dataset>` on the destination before the next sync.
 If a resume token can never succeed (its source snapshot was destroyed, or the
 token is corrupt), the job detects this, skips the pointless retries, and the
-error message names that exact `zfs recv -A` command.
+error message names that exact `zfs recv -A` command (for a child-held token,
+the child's name).
 
 ## Parallel execution
 

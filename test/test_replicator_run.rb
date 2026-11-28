@@ -558,6 +558,82 @@ class TestReplicatorRun < Minitest::Test
                  @src.pipelines.first.first)
   end
 
+  # monibeast -> io, 2026-11-27: the destination rebooted mid -R receive and
+  # the token was left on a child. Only the top-level was checked, so every
+  # hourly catch-up died on that child ("contains partially-complete state
+  # from zfs receive -s") until someone ran `zfs recv -A` by hand.
+  CHILD_SRC = SRC_THREE +
+              "tank/vms/child@zfsreplicate-20260401-000000\n" \
+              "tank/vms/child@zfsreplicate-20260410-000000\n" \
+              "tank/vms/child@zfsreplicate-20260420-000000\n"
+  CHILD_DST_BEFORE = DST_TWO + "backup/vms/child@zfsreplicate-20260401-000000\n"
+  CHILD_DST_AFTER  = DST_THREE + "backup/vms/child@zfsreplicate-20260420-000000\n"
+
+  def child_token_dst
+    [
+      [/zfs get -r .*receive_resume_token/, "backup/vms\t-\nbackup/vms/child\t1-childtok\n"],
+      [/receive_resume_token backup\/vms\/child\z/, "1-childtok"],
+      [/receive_resume_token/, "-"],
+      [/zfs list -t snapshot -r /, [CHILD_DST_BEFORE, CHILD_DST_AFTER]],
+      [/zfs list -t snapshot -d 1 /, [DST_TWO, DST_THREE]]
+    ]
+  end
+
+  def test_recursive_job_resumes_a_token_held_by_a_child
+    rep = build(
+      [[/zfs list -t snapshot -r /, CHILD_SRC],
+       [/zfs list -t snapshot -d 1 /, SRC_THREE]],
+      child_token_dst,
+      replication(recursive: true, keep: 1)
+    )
+    rep.run
+    assert_equal 2, @src.pipelines.length
+    # The child's own stream is resumed into the child, not the top-level.
+    assert_equal 'zfs send -t 1-childtok', @src.pipelines[0][0]
+    assert_equal 'zfs recv -u -s -x mountpoint backup/vms/child', @src.pipelines[0][1]
+    # Then the ordinary subtree catch-up.
+    assert_match(/\Azfs send -R -I tank\/vms@/, @src.pipelines[1][0])
+  end
+
+  def test_unresumable_child_token_names_the_child_to_discard
+    @src = RecordingExecutor.new(
+      [[/zfs list -t snapshot/, CHILD_SRC]],
+      pipeline_failures: 99,
+      pipeline_error: "pipeline failed (status 1): cannot resume send: 'tank/vms/child@x' used in the initial send no longer exists"
+    )
+    @dst = RecordingExecutor.new(child_token_dst)
+    rep = ZFSReplicate::Replicator.new(replication(recursive: true), src_executor: @src,
+                                       dst_executor: @dst, sleeper: ->(_s) {})
+    err = assert_raises(ZFSReplicate::ExecutorError) { rep.run }
+    assert_match(/zfs recv -A backup\/vms\/child'/, err.message)
+    assert_equal 1, @src.pipelines.length
+  end
+
+  def test_token_on_an_excluded_child_is_left_alone
+    rep = build(
+      [[/zfs list -t snapshot -r /, SRC_THREE],
+       [/zfs list -t snapshot -d 1 /, SRC_THREE]],
+      [[/zfs get -r .*receive_resume_token/, "backup/vms\t-\nbackup/vms/child\t1-childtok\n"],
+       [/receive_resume_token/, "-"],
+       [/zfs list -t snapshot -r /, [DST_TWO, DST_THREE]],
+       [/zfs list -t snapshot -d 1 /, [DST_TWO, DST_THREE]]],
+      replication(recursive: true, keep: 1, exclude: ['child'])
+    )
+    rep.run
+    refute(@src.pipelines.any? { |p| p.first.start_with?('zfs send -t') })
+  end
+
+  def test_non_recursive_job_does_not_look_for_descendant_tokens
+    rep = build(
+      [[/zfs list -t snapshot/, SRC_THREE]],
+      [[/zfs list -t snapshot/, [DST_TWO, DST_THREE]],
+       [/receive_resume_token/, "-"]],
+      replication
+    )
+    rep.run
+    refute(@dst.commands.any? { |c| c.start_with?('zfs get -r') })
+  end
+
   def test_excluded_members_do_not_hold_back_the_common_tag
     src_r = SRC_THREE + "tank/vms/scratch@zfsreplicate-20260401-000000\n"
     dst_r_before = DST_TWO + "backup/vms/scratch@zfsreplicate-20260401-000000\n"

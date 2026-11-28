@@ -30,6 +30,25 @@ module ZFSReplicate
       nil
     end
 
+    # Resume tokens held by members BELOW this dataset, keyed by relative
+    # path. A -R receive lands child-by-child, so an interrupted one leaves
+    # its token on whichever member was in flight; that member then refuses
+    # every later stream ("contains partially-complete state") until the
+    # token is resumed or discarded.
+    def descendant_resume_tokens
+      raw = @executor.run(
+        "zfs get -r -H -t filesystem,volume -o name,value receive_resume_token #{@name}"
+      )
+      raw.lines.map(&:chomp).each_with_object({}) do |line, acc|
+        ds, value = line.split("\t", 2)
+        next unless ds&.start_with?("#{@name}/")
+        next if value.nil? || value.empty? || value == '-'
+        acc[ds.delete_prefix("#{@name}/")] = value
+      end
+    rescue ExecutorError
+      {}
+    end
+
     def snapshots
       raw = @executor.run("zfs list -t snapshot -d 1 -H -o name -s creation #{@name}")
       raw.lines.map(&:chomp).reject(&:empty?).map { |l| Snapshot.parse(l) }.sort

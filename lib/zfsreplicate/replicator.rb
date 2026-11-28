@@ -163,6 +163,25 @@ module ZFSReplicate
         )
       end
 
+      # An interrupted -R receive leaves its token on the member that was in
+      # flight, not on the top-level. That member refuses the next -R stream
+      # outright, so finish its own stream first (verified on FreeBSD 15.1 /
+      # zfs 2.4.2, plain and raw: `send -t` into the child clears it and the
+      # subtree catch-up then succeeds).
+      if @cfg.resume && @cfg.recursive
+        dst_ds.descendant_resume_tokens.keys.sort.each do |rel|
+          next if excluded?(rel)
+          child = "#{@cfg.destination.dataset}/#{rel}"
+          ZFSReplicate.logger.info("Resuming interrupted transfer to #{child}")
+          perform_transfer(
+            src_exec, dst_exec, Dataset.new(child, executor: dst_exec),
+            fresh_send: nil, recv_fresh: nil,
+            recv_resume: self.class.recv_command(dataset: child, fresh: false,
+                                                 resumable: true)
+          )
+        end
+      end
+
       # Cascade jobs (create_snapshot: false) re-ship a replica whose snapshot
       # lineage is owned by the upstream job — the source is a recv target, so
       # snapshots we created there would be destroyed by the next inbound
@@ -320,9 +339,9 @@ module ZFSReplicate
         rescue ExecutorError => e
           if token && self.class.unresumable?(e.message)
             raise ExecutorError,
-                  "Resume token on #{@cfg.destination.dataset} is no longer " \
+                  "Resume token on #{dst_ds.name} is no longer " \
                   "usable (#{e.message}). Discard the partial receive with " \
-                  "'zfs recv -A #{@cfg.destination.dataset}' on the " \
+                  "'zfs recv -A #{dst_ds.name}' on the " \
                   "destination, then re-run."
           end
           attempt += 1
