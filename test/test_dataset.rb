@@ -152,4 +152,25 @@ class TestDataset < Minitest::Test
     ds = ZFSReplicate::Dataset.new('backup/vms', executor: exec)
     assert_nil ds.resume_token
   end
+
+  # A -R receive lands child-by-child, so an interrupted one leaves the token
+  # on whichever member was in flight — usually not the top-level dataset.
+  def test_descendant_resume_tokens_lists_members_holding_one
+    exec = MockExecutor.new("backup/vms\t-\nbackup/vms/a\t-\nbackup/vms/a/b\t1-tok\n")
+    ds = ZFSReplicate::Dataset.new('backup/vms', executor: exec)
+    assert_equal({ 'a/b' => '1-tok' }, ds.descendant_resume_tokens)
+    assert_equal 'zfs get -r -H -t filesystem,volume -o name,value receive_resume_token backup/vms',
+                 exec.last_cmd
+  end
+
+  def test_descendant_resume_tokens_leaves_out_the_top_level
+    exec = MockExecutor.new("backup/vms\t1-top\nbackup/vms/a\t-\n")
+    ds = ZFSReplicate::Dataset.new('backup/vms', executor: exec)
+    assert_empty ds.descendant_resume_tokens
+  end
+
+  def test_descendant_resume_tokens_empty_when_dataset_missing
+    ds = ZFSReplicate::Dataset.new('backup/vms', executor: RaisingExecutor.new)
+    assert_empty ds.descendant_resume_tokens
+  end
 end

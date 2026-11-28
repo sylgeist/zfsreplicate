@@ -190,6 +190,40 @@ else
   skip "mbuffer not installed; cannot slow the stream enough to interrupt it"
 fi
 
+# --- S9: token left on a CHILD by an interrupted -R receive ------------------
+# A -R receive lands member by member, so an interruption leaves the resume
+# token on whichever child was in flight while the top-level is already ahead.
+# That child refuses every later stream ("contains partially-complete state")
+# until its own stream is finished, so the job must resume it first.
+say "S9: resume token on a child, top-level ahead"
+sleep 1
+if $ZR -c "$WORK/main.yml" sync >"$WORK/s9a.log" 2>&1; then
+  base=$(latest_tag "$DST_DS")
+  dd if=/dev/urandom of="$WORK/mnt/$SRC_POOL/data/child/s9.bin" bs=1m count=8 2>/dev/null
+  sleep 1
+  mid="$PREFIX-$(date -u +%Y%m%d-%H%M%S)"
+  zfs snapshot -r "$SRC_POOL/data@$mid"
+  zfs send -i "@$base" "$SRC_POOL/data@$mid" | zfs recv -u "$DST_DS"
+  zfs send -i "@$base" "$SRC_POOL/data/child@$mid" | head -c 2000000 |
+    zfs recv -s -u "$DST_DS/child" >/dev/null 2>&1
+  token=$(zfs get -H -o value receive_resume_token "$DST_DS/child")
+  if [ -n "$token" ] && [ "$token" != "-" ]; then
+    sleep 1
+    if $ZR -c "$WORK/main.yml" sync >"$WORK/s9b.log" 2>&1 &&
+       grep -q "Resuming interrupted transfer to $DST_DS/child" "$WORK/s9b.log" &&
+       [ "$(zfs get -H -o value receive_resume_token "$DST_DS/child")" = "-" ] &&
+       [ "$(latest_tag "$DST_DS/child")" = "$(latest_tag "$SRC_POOL/data")" ]; then
+      pass "child token resumed, subtree caught up to latest"
+    else
+      fail "sync with a child-held token failed: $(tail -3 "$WORK/s9b.log")"
+    fi
+  else
+    fail "truncated child stream left no resume token"
+  fi
+else
+  fail "pre-sync for S9 exited non-zero: $(tail -3 "$WORK/s9a.log")"
+fi
+
 # --- S7: config hygiene (no pools involved) ---------------------------------
 say "S7: config validation UX"
 write_config "$WORK/typo.yml" "keep_snapshot: 3"
